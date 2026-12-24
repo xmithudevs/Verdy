@@ -1,0 +1,2 @@
+-keep class com.xmithu16.verdy.** { *; }
+-dontwarn dev.chrisbanes.haze.**
