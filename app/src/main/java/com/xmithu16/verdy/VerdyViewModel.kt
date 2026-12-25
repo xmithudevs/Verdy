@@ -266,6 +266,80 @@ class VerdyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val _favoriteIds = MutableStateFlow<Set<Long>>(emptySet())
+    val favoriteIds: StateFlow<Set<Long>> = _favoriteIds.asStateFlow()
+
+    fun toggleFavorite(trackId: Long) {
+        val current = _favoriteIds.value.toMutableSet()
+        if (!current.add(trackId)) current.remove(trackId)
+        _favoriteIds.value = current
+    }
+
+    fun playDemoTrack() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val demoFile = java.io.File(app.cacheDir, "verdy_demo.wav")
+            if (!demoFile.exists()) {
+                writeAmbientDemoWav(demoFile, durationSec = 12)
+            }
+            val demoUri = android.net.Uri.fromFile(demoFile)
+            val demoTrack = Track(
+                id = 9_999_001L,
+                title = "Liquid Horizon (Demo)",
+                artist = "Verdy Acoustic Engine",
+                album = "xMithu16 Studio",
+                albumId = 0L,
+                durationMs = 12_000L,
+                contentUri = demoUri,
+                filePath = demoFile.absolutePath,
+                albumArtUri = null,
+                mimeType = "audio/wav",
+                bitrate = 1411000,
+                sampleRate = 44100,
+                folderName = "Demo"
+            )
+            val demoTtml = """
+                <tt><body><div>
+                <p begin="0.2s" end="3.8s"><span begin="0.2s" end="1.1s">Welcome </span><span begin="1.1s" end="1.9s">to </span><span begin="1.9s" end="3.8s">Verdy</span></p>
+                <p begin="4.0s" end="7.8s"><span begin="4.0s" end="5.2s">Offline </span><span begin="5.2s" end="6.4s">Liquid </span><span begin="6.4s" end="7.8s">Glass</span></p>
+                <p begin="8.0s" end="11.8s"><span begin="8.0s" end="9.3s">Fluid </span><span begin="9.3s" end="10.5s">Mesh </span><span begin="10.5s" end="11.8s">Audio</span></p>
+                </div></body></tt>
+            """.trimIndent()
+            lyricsRepo.saveCustomLyrics(demoTrack, LyricsProviderSource.BETTER_LYRICS, demoTtml, 0L)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                playbackController.playQueue(listOf(demoTrack), 0)
+            }
+        }
+    }
+
+    private fun writeAmbientDemoWav(file: java.io.File, durationSec: Int) {
+        val sampleRate = 44100
+        val numSamples = sampleRate * durationSec
+        val dataSize = numSamples * 2
+        java.io.DataOutputStream(java.io.BufferedOutputStream(java.io.FileOutputStream(file))).use { out ->
+            out.writeBytes("RIFF")
+            out.writeInt(Integer.reverseBytes(36 + dataSize))
+            out.writeBytes("WAVEfmt ")
+            out.writeInt(Integer.reverseBytes(16))
+            out.writeShort(java.lang.Short.reverseBytes(1.toShort()).toInt())
+            out.writeShort(java.lang.Short.reverseBytes(1.toShort()).toInt())
+            out.writeInt(Integer.reverseBytes(sampleRate))
+            out.writeInt(Integer.reverseBytes(sampleRate * 2))
+            out.writeShort(java.lang.Short.reverseBytes(2.toShort()).toInt())
+            out.writeShort(java.lang.Short.reverseBytes(16.toShort()).toInt())
+            out.writeBytes("data")
+            out.writeInt(Integer.reverseBytes(dataSize))
+            for (i in 0 until numSamples) {
+                val t = i.toDouble() / sampleRate
+                val env = kotlin.math.sin(Math.PI * (t / durationSec)).coerceIn(0.0, 1.0)
+                val wave = 0.25 * kotlin.math.sin(2 * Math.PI * 220.0 * t) +
+                    0.18 * kotlin.math.sin(2 * Math.PI * 277.18 * t) +
+                    0.15 * kotlin.math.sin(2 * Math.PI * 329.63 * t)
+                val sample = (wave * env * 12000.0).toInt().coerceIn(-32767, 32767).toShort()
+                out.writeShort(java.lang.Short.reverseBytes(sample).toInt())
+            }
+        }
+    }
+
     override fun onCleared() {
         playbackController.release()
         super.onCleared()

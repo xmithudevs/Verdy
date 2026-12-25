@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.xmithu16.verdy.VerdySimulationTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-25T10:54:00.767Z" hostname="devbox" time="0.152">
+  <properties/>
+  <testcase name="default settings use Liquid Glass and 10-band EQ presets are valid" classname="com.xmithu16.verdy.VerdySimulationTest" time="0.061"/>
+  <testcase name="demo TTML lyrics parse with word-level timing and anti-jump smoothing" classname="com.xmithu16.verdy.VerdySimulationTest" time="0.058"/>
+  <testcase name="enhanced LRC from lrc_red and LRCLIB parses word tags and offset" classname="com.xmithu16.verdy.VerdySimulationTest" time="0.024"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -6,6 +6,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -25,15 +29,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,13 +57,14 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.Player
 import com.xmithu16.verdy.data.model.LyricsAlignment
-import com.xmithu16.verdy.data.model.LyricsProviderSource
 import com.xmithu16.verdy.lyrics.LyricLine
 import com.xmithu16.verdy.lyrics.LyricsDocument
 import com.xmithu16.verdy.ui.components.VerdyGlassContainer
@@ -66,16 +76,19 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sin
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppleMusicLyricsView(
     lyrics: LyricsDocument?,
     positionMs: Long,
+    repeatMode: Int,
     hazeState: HazeState?,
     onSeek: (Long) -> Unit,
     onOpenEditor: () -> Unit,
     onImportFile: () -> Unit,
     onOpenProviderSheet: () -> Unit,
+    onOpenMoreSheet: () -> Unit,
+    onOpenEqSheet: () -> Unit,
+    onCycleRepeat: () -> Unit,
     onSearchInBrowser: () -> Unit,
     onAdjustOffsetMs: (Long) -> Unit,
     modifier: Modifier = Modifier
@@ -87,10 +100,10 @@ fun AppleMusicLyricsView(
 
     var manualOverride by remember { mutableStateOf(false) }
     var showTimingBar by remember { mutableStateOf(false) }
+    var fluidMenuExpanded by remember { mutableStateOf(false) }
 
     val effectivePosMs = positionMs + (lyrics?.offsetMs ?: 0L)
 
-    // Detect manual scrolling -> pause auto-scroll and clear blur
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress) {
             manualOverride = true
@@ -115,90 +128,29 @@ fun AppleMusicLyricsView(
         }
     }
 
-    // Smooth spring auto-scroll keeping active line in upper-third focal zone
     LaunchedEffect(activeLineIndex, manualOverride) {
         if (!manualOverride && activeLineIndex >= 0) {
-            listState.animateScrollToItem(
-                index = activeLineIndex,
-                scrollOffset = -180
-            )
+            runCatching {
+                listState.animateScrollToItem(
+                    index = activeLineIndex,
+                    scrollOffset = -180
+                )
+            }
         }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top subtle provider & sync toolbar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                VerdyGlassContainer(
-                    hazeState = hazeState,
-                    shape = RoundedCornerShape(50),
-                    tintColor = Color.White.copy(alpha = 0.12f),
-                    onClick = onOpenProviderSheet
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lyrics,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = lyrics?.provider?.displayName ?: settings.preferredLyricsProvider.displayName,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = { showTimingBar = !showTimingBar }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = "Timing Offset",
-                            tint = if (showTimingBar) Color.White else Color.White.copy(alpha = 0.78f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(onClick = onOpenEditor) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "Edit Lyrics",
-                            tint = Color.White.copy(alpha = 0.78f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(onClick = onImportFile) {
-                        Icon(
-                            imageVector = Icons.Rounded.FileOpen,
-                            contentDescription = "Import TTML/LRC",
-                            tint = Color.White.copy(alpha = 0.78f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-
-            // Millisecond offset adjustment bar
+            // Optional timing offset bar (toggled from fluid menu)
             AnimatedVisibility(visible = showTimingBar) {
                 val currentOffset = lyrics?.offsetMs ?: 0L
                 VerdyGlassContainer(
                     hazeState = hazeState,
                     shape = RoundedCornerShape(18.dp),
-                    tintColor = Color.White.copy(alpha = 0.12f),
+                    tintColor = Color.White.copy(alpha = 0.14f),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp)
+                        .padding(horizontal = 20.dp, vertical = 6.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -222,7 +174,6 @@ fun AppleMusicLyricsView(
             }
 
             if (lyrics == null || lyrics.lines.isEmpty()) {
-                // Empty lyrics state with offline import & browser search options
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -231,27 +182,21 @@ fun AppleMusicLyricsView(
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lyrics,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.45f),
-                            modifier = Modifier.size(48.dp)
+                        Text(
+                            text = "No lyrics found",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "No local lyrics found",
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Place a .ttml or .lrc file beside your audio track, import one, paste lyrics, or search LRCLIB / Better Lyrics / YouLyPlus / lrc.red in your browser.",
-                            color = Color.White.copy(alpha = 0.70f),
+                            text = "Tap below to import .ttml / .lrc, paste lyrics, or search LRCLIB, Better Lyrics, YouLyPlus & lrc.red.",
+                            color = Color.White.copy(alpha = 0.50f),
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             VerdyGlassContainer(
                                 hazeState = hazeState,
@@ -259,13 +204,14 @@ fun AppleMusicLyricsView(
                                 tintColor = Color.White.copy(alpha = 0.16f),
                                 onClick = onImportFile
                             ) {
-                                Text(
-                                    text = "Import .ttml/.lrc",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.FileOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Import", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                             VerdyGlassContainer(
                                 hazeState = hazeState,
@@ -273,13 +219,14 @@ fun AppleMusicLyricsView(
                                 tintColor = Color.White.copy(alpha = 0.16f),
                                 onClick = onOpenEditor
                             ) {
-                                Text(
-                                    text = "Paste / Edit",
-                                    color = Color.White,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Paste / Edit", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                         VerdyGlassContainer(
@@ -292,19 +239,9 @@ fun AppleMusicLyricsView(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Public,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(Icons.Rounded.Public, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Search Online in Browser",
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
+                                Text("Search Providers in Browser", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp)
                             }
                         }
                     }
@@ -312,7 +249,7 @@ fun AppleMusicLyricsView(
             } else {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 48.dp, bottom = 140.dp, start = 24.dp, end = 24.dp),
+                    contentPadding = PaddingValues(top = 42.dp, bottom = 140.dp, start = 24.dp, end = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -348,7 +285,7 @@ fun AppleMusicLyricsView(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp)
+                .padding(bottom = 18.dp)
         ) {
             VerdyGlassContainer(
                 hazeState = hazeState,
@@ -358,7 +295,7 @@ fun AppleMusicLyricsView(
                     manualOverride = false
                     if (activeLineIndex >= 0) {
                         scope.launch {
-                            listState.animateScrollToItem(activeLineIndex, -180)
+                            runCatching { listState.animateScrollToItem(activeLineIndex, -180) }
                         }
                     }
                 }
@@ -369,6 +306,127 @@ fun AppleMusicLyricsView(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                )
+            }
+        }
+
+        // Fluid 3-Dot Action Menu (inspired by Screenshot 3)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 14.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            AnimatedVisibility(
+                visible = fluidMenuExpanded,
+                enter = fadeIn() + scaleIn(
+                    initialScale = 0.8f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                ) + slideInVertically(initialOffsetY = { it / 2 }),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f) + slideOutVertically(targetOffsetY = { it / 2 })
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FluidMenuPill(
+                        label = "Other menu",
+                        icon = Icons.Rounded.MoreHoriz,
+                        hazeState = hazeState,
+                        onClick = {
+                            fluidMenuExpanded = false
+                            onOpenMoreSheet()
+                        }
+                    )
+                    FluidMenuPill(
+                        label = "Lyrics provider",
+                        icon = Icons.Rounded.Lyrics,
+                        hazeState = hazeState,
+                        onClick = {
+                            fluidMenuExpanded = false
+                            onOpenProviderSheet()
+                        }
+                    )
+                    FluidMenuPill(
+                        label = "Timing offset (ms)",
+                        icon = Icons.Rounded.Tune,
+                        hazeState = hazeState,
+                        onClick = {
+                            showTimingBar = !showTimingBar
+                            fluidMenuExpanded = false
+                        }
+                    )
+                    FluidMenuPill(
+                        label = "Sleep timer & EQ",
+                        icon = Icons.Rounded.Timer,
+                        hazeState = hazeState,
+                        onClick = {
+                            fluidMenuExpanded = false
+                            onOpenEqSheet()
+                        }
+                    )
+                    FluidMenuPill(
+                        label = "Repeat",
+                        icon = if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        hazeState = hazeState,
+                        onClick = onCycleRepeat
+                    )
+                }
+            }
+
+            // Trigger button: 3 horizontal dots -> chevron down when expanded
+            VerdyGlassContainer(
+                hazeState = hazeState,
+                shape = CircleShape,
+                tintColor = Color.White.copy(alpha = 0.18f),
+                onClick = { fluidMenuExpanded = !fluidMenuExpanded },
+                modifier = Modifier.size(42.dp)
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (fluidMenuExpanded) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.MoreHoriz,
+                        contentDescription = "Lyrics Menu",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FluidMenuPill(
+    label: String,
+    icon: ImageVector,
+    hazeState: HazeState?,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        VerdyGlassContainer(
+            hazeState = hazeState,
+            shape = CircleShape,
+            tintColor = Color.White.copy(alpha = 0.18f),
+            onClick = onClick,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -423,7 +481,6 @@ private fun LyricLineRow(
     }
     val alpha by animateFloatAsState(targetValue = targetAlpha, label = "lineAlpha")
 
-    // Progressive depth blur on inactive lines (removed during manual scroll)
     val targetBlur = if (manualOverride || isActive) {
         0f
     } else {
@@ -466,7 +523,6 @@ private fun LyricLineRow(
                     val isWordActive = effectivePosMs in word.startMs..word.endMs
                     val isPassed = effectivePosMs > word.endMs
 
-                    // Word-by-word fill & lift: lifts gently upward at peak emphasis
                     val liftCurve = if (isWordActive) sin(progress * Math.PI).toFloat() else 0f
                     val wordColor = when {
                         isPassed -> Color.White

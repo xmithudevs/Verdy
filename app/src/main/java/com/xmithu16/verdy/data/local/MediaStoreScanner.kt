@@ -19,12 +19,10 @@ class MediaStoreScanner(private val context: Context) {
     suspend fun scanAll(safFolderUris: List<String>): List<Track> = withContext(Dispatchers.IO) {
         val result = linkedMapOf<String, Track>()
 
-        // 1. Scan MediaStore Audio
-        scanMediaStore().forEach { track ->
+        runCatching { scanMediaStore() }.getOrNull()?.forEach { track ->
             result[track.filePath.ifBlank { track.contentUri.toString() }] = track
         }
 
-        // 2. Scan SAF user-picked folders
         safFolderUris.forEach { uriStr ->
             runCatching {
                 val treeUri = Uri.parse(uriStr)
@@ -62,53 +60,63 @@ class MediaStoreScanner(private val context: Context) {
         val sortOrder = "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
 
         context.contentResolver.query(collection, projection, selection, null, sortOrder)?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
-            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
-            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
-            val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
-            val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
-            val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
-            val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
-            val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+            val idCol = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
+            if (idCol < 0) return tracks
+            val titleCol = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+            val artistCol = cursor.getColumnIndex(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM)
+            val albumIdCol = cursor.getColumnIndex(MediaStore.Audio.Media.ALBUM_ID)
+            val durationCol = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
+            val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+            val mimeCol = cursor.getColumnIndex(MediaStore.Audio.Media.MIME_TYPE)
+            val dateCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
 
             while (cursor.moveToNext()) {
-                val id = cursor.getLong(idCol)
-                val title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: "Unknown Title"
-                val artist = cursor.getString(artistCol)?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown Artist"
-                val album = cursor.getString(albumCol)?.takeIf { it.isNotBlank() } ?: "Unknown Album"
-                val albumId = cursor.getLong(albumIdCol)
-                val durationMs = cursor.getLong(durationCol)
-                val filePath = cursor.getString(dataCol) ?: ""
-                val mimeType = cursor.getString(mimeCol) ?: "audio/mpeg"
-                val dateAdded = cursor.getLong(dateCol)
+                runCatching {
+                    val id = cursor.getLong(idCol)
+                    val title = (if (titleCol >= 0) cursor.getString(titleCol) else null)
+                        ?.takeIf { it.isNotBlank() } ?: "Unknown Title"
+                    val artist = (if (artistCol >= 0) cursor.getString(artistCol) else null)
+                        ?.takeIf { it.isNotBlank() && it != "<unknown>" } ?: "Unknown Artist"
+                    val album = (if (albumCol >= 0) cursor.getString(albumCol) else null)
+                        ?.takeIf { it.isNotBlank() } ?: "Unknown Album"
+                    val albumId = if (albumIdCol >= 0) cursor.getLong(albumIdCol) else 0L
+                    val durationMs = if (durationCol >= 0) cursor.getLong(durationCol) else 0L
+                    val filePath = (if (dataCol >= 0) cursor.getString(dataCol) else null) ?: ""
+                    val mimeType = (if (mimeCol >= 0) cursor.getString(mimeCol) else null) ?: "audio/mpeg"
+                    val dateAdded = if (dateCol >= 0) cursor.getLong(dateCol) else 0L
 
-                val contentUri = ContentUris.withAppendedId(
-                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                    id
-                )
-                val albumArtUri = ContentUris.withAppendedId(
-                    Uri.parse("content://media/external/audio/albumart"),
-                    albumId
-                )
-                val folderName = File(filePath).parentFile?.name ?: "Music"
-
-                tracks.add(
-                    Track(
-                        id = id,
-                        title = title,
-                        artist = artist,
-                        album = album,
-                        albumId = albumId,
-                        durationMs = durationMs,
-                        contentUri = contentUri,
-                        filePath = filePath,
-                        albumArtUri = albumArtUri,
-                        mimeType = mimeType,
-                        dateAdded = dateAdded,
-                        folderName = folderName
+                    val contentUri = ContentUris.withAppendedId(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        id
                     )
-                )
+                    val albumArtUri = if (albumId > 0L) {
+                        ContentUris.withAppendedId(
+                            Uri.parse("content://media/external/audio/albumart"),
+                            albumId
+                        )
+                    } else null
+                    val folderName = if (filePath.isNotBlank()) {
+                        File(filePath).parentFile?.name ?: "Music"
+                    } else "Music"
+
+                    tracks.add(
+                        Track(
+                            id = id,
+                            title = title,
+                            artist = artist,
+                            album = album,
+                            albumId = albumId,
+                            durationMs = durationMs,
+                            contentUri = contentUri,
+                            filePath = filePath,
+                            albumArtUri = albumArtUri,
+                            mimeType = mimeType,
+                            dateAdded = dateAdded,
+                            folderName = folderName
+                        )
+                    )
+                }
             }
         }
         return tracks

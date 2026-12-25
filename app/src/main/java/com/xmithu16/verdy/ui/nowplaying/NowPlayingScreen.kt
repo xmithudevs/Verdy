@@ -8,7 +8,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +35,10 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
@@ -81,6 +85,8 @@ fun NowPlayingScreen(
     playback: PlaybackUiState,
     swatches: PaletteSwatches,
     lyrics: LyricsDocument?,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onDismiss: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
@@ -108,6 +114,25 @@ fun NowPlayingScreen(
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    val formatPillText = remember(track.id, layout.showFormatBadge) {
+        if (!layout.showFormatBadge) null
+        else if (track.sampleRate > 0) {
+            val khz = String.format("%.1f kHz", track.sampleRate / 1000f)
+            "${track.formatLabel} • $khz"
+        } else {
+            track.formatLabel
+        }
+    }
+
+    val livePreviewLine = remember(lyrics, playback.positionMs) {
+        if (lyrics == null || lyrics.lines.isEmpty()) "No lyrics for this song"
+        else if (!lyrics.isSynced) lyrics.lines.firstOrNull()?.text ?: "Lyrics available"
+        else {
+            val eff = playback.positionMs + lyrics.offsetMs
+            lyrics.lines.lastOrNull { eff >= it.startMs }?.text ?: lyrics.lines.first().text
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -127,7 +152,6 @@ fun NowPlayingScreen(
                 )
             }
     ) {
-        // Live Animated Multi-Point Mesh Background captured as Haze source
         FluidMeshBackground(
             swatches = swatches,
             darkenForLyrics = showLyrics,
@@ -150,7 +174,7 @@ fun NowPlayingScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(38.dp)
+                        .width(42.dp)
                         .height(5.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.36f))
@@ -158,7 +182,6 @@ fun NowPlayingScreen(
             }
 
             if (isLandscape) {
-                // Ambient Cinema Landscape Mode (inspired by Dhvani-Music)
                 Row(
                     modifier = Modifier
                         .weight(1f)
@@ -184,8 +207,10 @@ fun NowPlayingScreen(
                         TrackTitleRow(
                             title = track.title,
                             artist = track.artist,
-                            formatLabel = if (layout.showFormatBadge) track.formatLabel else null,
+                            formatLabel = formatPillText,
+                            isFavorite = isFavorite,
                             hazeState = hazeState,
+                            onToggleFavorite = onToggleFavorite,
                             onMore = onOpenMoreOptions
                         )
                         VerdyScrubber(
@@ -217,18 +242,21 @@ fun NowPlayingScreen(
                         AppleMusicLyricsView(
                             lyrics = lyrics,
                             positionMs = playback.positionMs,
+                            repeatMode = playback.repeatMode,
                             hazeState = hazeState,
                             onSeek = onSeek,
                             onOpenEditor = onOpenLyricsEditor,
                             onImportFile = onImportLyricsFile,
                             onOpenProviderSheet = onOpenLyricsProviderSheet,
+                            onOpenMoreSheet = onOpenMoreOptions,
+                            onOpenEqSheet = onOpenEqSheet,
+                            onCycleRepeat = onCycleRepeat,
                             onSearchInBrowser = onSearchLyricsInBrowser,
                             onAdjustOffsetMs = onAdjustLyricsOffset
                         )
                     }
                 }
             } else {
-                // Portrait Apple Music Layout
                 AnimatedContent(
                     targetState = showLyrics,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -237,7 +265,7 @@ fun NowPlayingScreen(
                 ) { lyricsVisible ->
                     if (lyricsVisible) {
                         Column(modifier = Modifier.fillMaxSize()) {
-                            // Compact header with small artwork & title
+                            // Compact top track header
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -268,32 +296,20 @@ fun NowPlayingScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                VerdyGlassContainer(
-                                    hazeState = hazeState,
-                                    shape = CircleShape,
-                                    tintColor = Color.White.copy(alpha = 0.14f),
-                                    onClick = onOpenMoreOptions,
-                                    modifier = Modifier.size(36.dp)
-                                ) {
-                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreHoriz,
-                                            contentDescription = "More",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
                             }
 
                             AppleMusicLyricsView(
                                 lyrics = lyrics,
                                 positionMs = playback.positionMs,
+                                repeatMode = playback.repeatMode,
                                 hazeState = hazeState,
                                 onSeek = onSeek,
                                 onOpenEditor = onOpenLyricsEditor,
                                 onImportFile = onImportLyricsFile,
                                 onOpenProviderSheet = onOpenLyricsProviderSheet,
+                                onOpenMoreSheet = onOpenMoreOptions,
+                                onOpenEqSheet = onOpenEqSheet,
+                                onCycleRepeat = onCycleRepeat,
                                 onSearchInBrowser = onSearchLyricsInBrowser,
                                 onAdjustOffsetMs = onAdjustLyricsOffset,
                                 modifier = Modifier.weight(1f)
@@ -309,7 +325,6 @@ fun NowPlayingScreen(
                         ) {
                             Spacer(Modifier.height(6.dp))
 
-                            // Large centered album art with play/pause spring scale
                             AnimatedArtwork(
                                 artUri = track.albumArtUri,
                                 title = track.title,
@@ -325,12 +340,14 @@ fun NowPlayingScreen(
                             TrackTitleRow(
                                 title = track.title,
                                 artist = track.artist,
-                                formatLabel = if (layout.showFormatBadge) track.formatLabel else null,
+                                formatLabel = formatPillText,
+                                isFavorite = isFavorite,
                                 hazeState = hazeState,
+                                onToggleFavorite = onToggleFavorite,
                                 onMore = onOpenMoreOptions
                             )
 
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(10.dp))
 
                             VerdyScrubber(
                                 positionMs = playback.positionMs,
@@ -340,8 +357,6 @@ fun NowPlayingScreen(
                                 accentColor = palette.accent,
                                 onSeek = onSeek
                             )
-
-                            Spacer(Modifier.height(8.dp))
 
                             TransportControlsRow(
                                 isPlaying = playback.isPlaying,
@@ -355,17 +370,29 @@ fun NowPlayingScreen(
                                 onCycleRepeat = onCycleRepeat
                             )
 
-                            Spacer(Modifier.height(8.dp))
+                            // Live lyric preview line (like Screenshot 1)
+                            Text(
+                                text = livePreviewLine,
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showLyrics = true }
+                                    .padding(vertical = 4.dp)
+                            )
                         }
                     }
                 }
             }
 
-            // Bottom 3-control action bar: Lyrics toggle, Audio Output/EQ, Queue
+            // Bottom 3-control action bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 32.dp, vertical = 12.dp),
+                    .padding(horizontal = 32.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -378,7 +405,7 @@ fun NowPlayingScreen(
                     Icon(
                         imageVector = Icons.Rounded.Lyrics,
                         contentDescription = "Lyrics",
-                        tint = if (showLyrics) Color.White else Color.White.copy(alpha = 0.68f),
+                        tint = if (showLyrics) Color.White else Color.White.copy(alpha = 0.72f),
                         modifier = Modifier
                             .padding(10.dp)
                             .size(22.dp)
@@ -423,6 +450,7 @@ private fun AnimatedArtwork(
         ),
         label = "artworkScale"
     )
+    val shape = RoundedCornerShape(cornerRadiusDp.dp)
     AlbumArtwork(
         artUri = artUri,
         contentDescription = title,
@@ -434,10 +462,11 @@ private fun AnimatedArtwork(
             }
             .shadow(
                 elevation = if (isPlaying) 28.dp else 10.dp,
-                shape = RoundedCornerShape(cornerRadiusDp.dp),
-                ambientColor = Color.Black.copy(alpha = 0.6f),
-                spotColor = Color.Black.copy(alpha = 0.6f)
+                shape = shape,
+                ambientColor = Color.Black.copy(alpha = 0.65f),
+                spotColor = Color.Black.copy(alpha = 0.65f)
             )
+            .border(BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)), shape)
     )
 }
 
@@ -446,7 +475,9 @@ private fun TrackTitleRow(
     title: String,
     artist: String,
     formatLabel: String?,
+    isFavorite: Boolean,
     hazeState: dev.chrisbanes.haze.HazeState,
+    onToggleFavorite: () -> Unit,
     onMore: () -> Unit
 ) {
     Row(
@@ -454,20 +485,12 @@ private fun TrackTitleRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = artist,
-                    color = Color.White.copy(alpha = 0.72f),
-                    fontSize = 17.sp,
+                    text = title,
+                    color = Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -476,37 +499,64 @@ private fun TrackTitleRow(
                     Spacer(Modifier.width(8.dp))
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(BorderStroke(0.8.dp, Color.White.copy(alpha = 0.42f)), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = formatLabel,
                             color = Color.White.copy(alpha = 0.85f),
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = artist,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 16.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
 
-        VerdyGlassContainer(
-            hazeState = hazeState,
-            shape = CircleShape,
-            tintColor = Color.White.copy(alpha = 0.14f),
-            onClick = onMore,
-            modifier = Modifier.size(34.dp)
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.MoreHoriz,
-                    contentDescription = "Track Options",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            VerdyGlassContainer(
+                hazeState = hazeState,
+                shape = CircleShape,
+                tintColor = Color.White.copy(alpha = 0.14f),
+                onClick = onToggleFavorite,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        contentDescription = "Favorite",
+                        tint = if (isFavorite) Color(0xFFFA2D48) else Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            VerdyGlassContainer(
+                hazeState = hazeState,
+                shape = CircleShape,
+                tintColor = Color.White.copy(alpha = 0.14f),
+                onClick = onMore,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "More Options",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
@@ -545,7 +595,7 @@ private fun TransportControlsRow(
                 imageVector = Icons.Rounded.FastRewind,
                 contentDescription = "Previous",
                 tint = Color.White,
-                modifier = Modifier.size(if (style == ControlsLayoutStyle.COMPACT_MINIMAL) 34.dp else 42.dp)
+                modifier = Modifier.size(if (style == ControlsLayoutStyle.COMPACT_MINIMAL) 34.dp else 44.dp)
             )
         }
 
@@ -554,7 +604,7 @@ private fun TransportControlsRow(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Play",
                 tint = Color.White,
-                modifier = Modifier.size(if (style == ControlsLayoutStyle.COMPACT_MINIMAL) 46.dp else 56.dp)
+                modifier = Modifier.size(if (style == ControlsLayoutStyle.COMPACT_MINIMAL) 48.dp else 58.dp)
             )
         }
 
@@ -563,7 +613,7 @@ private fun TransportControlsRow(
                 imageVector = Icons.Rounded.FastForward,
                 contentDescription = "Next",
                 tint = Color.White,
-                modifier = Modifier.size(if (style == ControlsLayoutStyle.COMPACT_MINIMAL) 34.dp else 42.dp)
+                modifier = Modifier.size(if (style == ControlsLayoutStyle.COMPACT_MINIMAL) 34.dp else 44.dp)
             )
         }
 

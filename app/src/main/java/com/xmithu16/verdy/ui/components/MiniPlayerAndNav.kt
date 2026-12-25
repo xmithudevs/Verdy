@@ -1,5 +1,7 @@
 package com.xmithu16.verdy.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -16,10 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
@@ -32,6 +34,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -47,7 +51,7 @@ import dev.chrisbanes.haze.HazeState
 
 enum class VerdyTab(val label: String, val icon: ImageVector) {
     LIBRARY("Library", Icons.Rounded.LibraryMusic),
-    PLAYLISTS("Playlists", Icons.Rounded.QueueMusic),
+    PLAYLISTS("Playlists", Icons.AutoMirrored.Rounded.QueueMusic),
     SEARCH("Search", Icons.Rounded.Search)
 }
 
@@ -64,8 +68,8 @@ fun FloatingMiniPlayer(
 ) {
     val layout = LocalAppSettings.current.layoutConfig
     val isFloatingPill = layout.miniPlayerStyle == MiniPlayerStyle.FLOATING_PILL
-    val horizontalPad = if (isFloatingPill) 14.dp else 0.dp
-    val shape = if (isFloatingPill) RoundedCornerShape(22.dp) else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    val horizontalPad = if (isFloatingPill) 16.dp else 0.dp
+    val shape = if (isFloatingPill) RoundedCornerShape(24.dp) else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -73,12 +77,14 @@ fun FloatingMiniPlayer(
     VerdyGlassContainer(
         hazeState = hazeState,
         shape = shape,
-        tintColor = Color(0xFF1A1A24).copy(alpha = 0.45f),
+        tintColor = Color(0xFF1A1C26).copy(alpha = 0.56f),
+        blurRadius = 30.dp,
         useRefractionGlass = true,
         onClick = onExpand,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = horizontalPad)
+            .shadow(16.dp, shape, ambientColor = Color.Black.copy(alpha = 0.6f))
             .pointerInput(track.id) {
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { _, dragAmount -> dragX += dragAmount },
@@ -94,7 +100,7 @@ fun FloatingMiniPlayer(
                 detectVerticalDragGestures(
                     onVerticalDrag = { _, dragAmount -> dragY += dragAmount },
                     onDragEnd = {
-                        if (dragY < -60f) onExpand()
+                        if (dragY < -55f) onExpand()
                         dragY = 0f
                     },
                     onDragCancel = { dragY = 0f }
@@ -110,8 +116,8 @@ fun FloatingMiniPlayer(
             AlbumArtwork(
                 artUri = track.albumArtUri,
                 contentDescription = track.title,
-                cornerRadius = 11.dp,
-                modifier = Modifier.size(44.dp)
+                cornerRadius = 12.dp,
+                modifier = Modifier.size(46.dp)
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -125,7 +131,7 @@ fun FloatingMiniPlayer(
                 )
                 Text(
                     text = track.artist,
-                    color = Color.White.copy(alpha = 0.68f),
+                    color = Color.White.copy(alpha = 0.70f),
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -162,45 +168,63 @@ fun FrostedBottomNavBar(
 ) {
     val palette = LocalVerdyPalette.current
     val showLabels = LocalAppSettings.current.layoutConfig.showBottomBarLabels
+    val dockShape = RoundedCornerShape(32.dp)
 
-    VerdyGlassContainer(
-        hazeState = hazeState,
-        shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp),
-        tintColor = Color(0xFF0E0E14).copy(alpha = 0.56f),
-        useRefractionGlass = false,
-        modifier = modifier.fillMaxWidth()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Row(
+        VerdyGlassContainer(
+            hazeState = hazeState,
+            shape = dockShape,
+            tintColor = Color(0xFF14161E).copy(alpha = 0.62f),
+            blurRadius = 32.dp,
+            useRefractionGlass = true,
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+                .shadow(20.dp, dockShape, ambientColor = Color.Black.copy(alpha = 0.65f))
         ) {
-            VerdyTab.entries.forEach { tab ->
-                val selected = tab == currentTab
-                val color = if (selected) palette.accent else Color.White.copy(alpha = 0.62f)
-                Column(
-                    modifier = Modifier
-                        .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = color,
-                        modifier = Modifier.size(24.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                VerdyTab.entries.forEach { tab ->
+                    val selected = tab == currentTab
+                    val pillColor by animateColorAsState(
+                        targetValue = if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent,
+                        label = "tabPill"
                     )
-                    if (showLabels) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = tab.label,
-                            color = color,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    val contentColor = if (selected) palette.accent else Color.White.copy(alpha = 0.68f)
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(pillColor)
+                            .clickable { onSelectTab(tab) }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = contentColor,
+                            modifier = Modifier.size(22.dp)
                         )
+                        if (showLabels) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                color = if (selected) Color.White else contentColor,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }

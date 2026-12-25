@@ -68,8 +68,10 @@ fun LibraryTab(
     onRequestPermission: () -> Unit,
     onAddSafFolder: () -> Unit,
     onPlayTrack: (List<Track>, Int) -> Unit,
+    onPlayDemoTrack: () -> Unit,
     onShuffleAll: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenHub: () -> Unit,
     onAddToPlaylist: (Track) -> Unit
 ) {
     val palette = LocalVerdyPalette.current
@@ -79,7 +81,7 @@ fun LibraryTab(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 180.dp, start = 20.dp, end = 20.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 190.dp, start = 20.dp, end = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
@@ -101,12 +103,32 @@ fun LibraryTab(
                         color = palette.onBackgroundMuted
                     )
                 }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Settings & Customization",
-                        tint = Color.White
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(onClick = onOpenSettings) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = "Settings & Customization",
+                            tint = Color.White
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent.copy(alpha = 0.25f))
+                            .clickable(onClick = onOpenHub),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "V",
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
+                        )
+                    }
                 }
             }
         }
@@ -194,13 +216,18 @@ fun LibraryTab(
                         modifier = Modifier.size(52.dp)
                     )
                     Text("No local audio files found", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    Button(
-                        onClick = onAddSafFolder,
-                        colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
-                    ) {
-                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Select Music Folder")
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = onAddSafFolder,
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accent)
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Select Folder")
+                        }
+                        TextButton(onClick = onPlayDemoTrack) {
+                            Text("Play Demo", color = Color.White)
+                        }
                     }
                 }
             }

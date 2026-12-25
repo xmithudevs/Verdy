@@ -3,9 +3,11 @@ package com.xmithu16.verdy.lyrics
 import com.xmithu16.verdy.data.model.LyricsProviderSource
 import org.json.JSONArray
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserFactory
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import org.xml.sax.InputSource
 import java.io.StringReader
+import javax.xml.parsers.DocumentBuilderFactory
 
 object LyricsParser {
 
@@ -46,99 +48,69 @@ object LyricsParser {
     ): LyricsDocument {
         val lines = mutableListOf<LyricLine>()
         runCatching {
-            val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }
-            val parser = factory.newPullParser()
-            parser.setInput(StringReader(xml))
+            val factory = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = false }
+            val builder = factory.newDocumentBuilder()
+            val document = builder.parse(InputSource(StringReader(xml)))
+            val pNodes = document.getElementsByTagName("p")
 
-            var eventType = parser.eventType
-            var inP = false
-            var pStartMs = 0L
-            var pEndMs = 0L
-            var pIsBg = false
-            val pTextBuilder = StringBuilder()
-            val pWords = mutableListOf<LyricWord>()
+            for (i in 0 until pNodes.length) {
+                val pElem = pNodes.item(i) as? Element ?: continue
+                val pStartMs = parseTimeMs(pElem.getAttribute("begin")) ?: 0L
+                val endAttr = parseTimeMs(pElem.getAttribute("end"))
+                val durAttr = parseTimeMs(pElem.getAttribute("dur"))
+                val pEndMs = endAttr ?: (if (durAttr != null) pStartMs + durAttr else pStartMs + 4000L)
+                val role = pElem.getAttribute("ttm:role").ifBlank { pElem.getAttribute("role") }
+                val pIsBg = role.contains("x-bg", ignoreCase = true)
 
-            var inSpan = false
-            var spanStartMs = 0L
-            var spanEndMs = 0L
-            val spanTextBuilder = StringBuilder()
+                val pWords = mutableListOf<LyricWord>()
+                val pTextBuilder = StringBuilder()
 
-            while (eventType != XmlPullParser.END_DOCUMENT) {
-                when (eventType) {
-                    XmlPullParser.START_TAG -> {
-                        val tag = parser.name?.lowercase() ?: ""
-                        if (tag == "p") {
-                            inP = true
-                            pStartMs = parseTimeMs(parser.getAttributeValue(null, "begin")) ?: 0L
-                            val endAttr = parseTimeMs(parser.getAttributeValue(null, "end"))
-                            val durAttr = parseTimeMs(parser.getAttributeValue(null, "dur"))
-                            pEndMs = endAttr ?: (if (durAttr != null) pStartMs + durAttr else pStartMs + 4000L)
-                            val role = parser.getAttributeValue(null, "ttm:role")
-                                ?: parser.getAttributeValue(null, "role") ?: ""
-                            pIsBg = role.contains("x-bg", ignoreCase = true)
-                            pTextBuilder.clear()
-                            pWords.clear()
-                        } else if (tag == "span" && inP) {
-                            val b = parseTimeMs(parser.getAttributeValue(null, "begin"))
-                            val e = parseTimeMs(parser.getAttributeValue(null, "end"))
-                            val d = parseTimeMs(parser.getAttributeValue(null, "dur"))
+                val children = pElem.childNodes
+                for (c in 0 until children.length) {
+                    val child = children.item(c)
+                    if (child.nodeType == Node.ELEMENT_NODE && child.nodeName.equals("span", ignoreCase = true)) {
+                        val span = child as Element
+                        val b = parseTimeMs(span.getAttribute("begin"))
+                        val e = parseTimeMs(span.getAttribute("end"))
+                        val d = parseTimeMs(span.getAttribute("dur"))
+                        val wText = span.textContent ?: ""
+                        if (wText.isNotEmpty()) {
+                            pTextBuilder.append(wText)
                             if (b != null) {
-                                inSpan = true
-                                spanStartMs = b
-                                spanEndMs = e ?: (if (d != null) b + d else b + 350L)
-                                spanTextBuilder.clear()
+                                val wEnd = e ?: (if (d != null) b + d else b + 350L)
+                                pWords.add(LyricWord(wText, b, wEnd.coerceAtLeast(b + 40L)))
                             }
                         }
-                    }
-
-                    XmlPullParser.TEXT -> {
-                        val text = parser.text ?: ""
-                        if (inSpan) {
-                            spanTextBuilder.append(text)
-                        } else if (inP) {
-                            pTextBuilder.append(text)
-                            // Preserve trailing space on previous word if XML whitespace separates spans
-                            if (text.isBlank() && pWords.isNotEmpty() && !pWords.last().text.endsWith(" ")) {
-                                val last = pWords.removeAt(pWords.lastIndex)
-                                pWords.add(last.copy(text = last.text + " "))
-                            }
-                        }
-                    }
-
-                    XmlPullParser.END_TAG -> {
-                        val tag = parser.name?.lowercase() ?: ""
-                        if (tag == "span" && inSpan) {
-                            val wordText = spanTextBuilder.toString()
-                            if (wordText.isNotEmpty()) {
-                                pWords.add(LyricWord(wordText, spanStartMs, spanEndMs.coerceAtLeast(spanStartMs + 40L)))
-                                pTextBuilder.append(wordText)
-                            }
-                            inSpan = false
-                        } else if (tag == "p" && inP) {
-                            val fullText = pTextBuilder.toString().replace(Regex("\\s+"), " ").trim()
-                            if (fullText.isNotEmpty()) {
-                                val normalizedWords = if (pWords.isNotEmpty()) {
-                                    pWords.mapIndexed { idx, w ->
-                                        val clean = w.text.trim()
-                                        val withSpace = if (idx < pWords.lastIndex && !w.text.endsWith(" ")) "$clean " else w.text
-                                        w.copy(text = withSpace)
-                                    }
-                                } else emptyList()
-                                lines.add(
-                                    LyricLine(
-                                        startMs = pStartMs,
-                                        endMs = pEndMs.coerceAtLeast(pStartMs + 200L),
-                                        text = fullText,
-                                        words = normalizedWords,
-                                        isBackground = pIsBg
-                                    )
-                                )
-                            }
-                            inP = false
+                    } else if (child.nodeType == Node.TEXT_NODE) {
+                        val text = child.textContent ?: ""
+                        pTextBuilder.append(text)
+                        if (text.isBlank() && pWords.isNotEmpty() && !pWords.last().text.endsWith(" ")) {
+                            val last = pWords.removeAt(pWords.lastIndex)
+                            pWords.add(last.copy(text = last.text + " "))
                         }
                     }
                 }
-                eventType = parser.next()
+
+                val fullText = pTextBuilder.toString().replace(Regex("\\s+"), " ").trim()
+                if (fullText.isNotEmpty()) {
+                    val normalizedWords = if (pWords.isNotEmpty()) {
+                        pWords.mapIndexed { idx, w ->
+                            val clean = w.text.trim()
+                            val withSpace = if (idx < pWords.lastIndex && !w.text.endsWith(" ")) "$clean " else w.text
+                            w.copy(text = withSpace)
+                        }
+                    } else emptyList()
+
+                    lines.add(
+                        LyricLine(
+                            startMs = pStartMs,
+                            endMs = pEndMs.coerceAtLeast(pStartMs + 200L),
+                            text = fullText,
+                            words = normalizedWords,
+                            isBackground = pIsBg
+                        )
+                    )
+                }
             }
         }
         return LyricsDocument(trackKey, provider, LyricFormat.TTML, lines, offsetMs, xml)

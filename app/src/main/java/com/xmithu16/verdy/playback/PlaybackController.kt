@@ -50,18 +50,24 @@ class PlaybackController(
     private var positionTickerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var trackLookup: Map<Long, Track> = emptyMap()
+    private var pendingQueue: Pair<List<Track>, Int>? = null
 
     fun connect() {
-        val token = SessionToken(context, ComponentName(context, VerdyMediaService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
-        controllerFuture = future
-        future.addListener({
-            val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
-            controller = mc
-            setupPlayerListener(mc)
-            syncFromPlayer(mc)
-            startHighFrequencyPositionLoop()
-        }, MoreExecutors.directExecutor())
+        runCatching {
+            val token = SessionToken(context, ComponentName(context, VerdyMediaService::class.java))
+            val future = MediaController.Builder(context, token).buildAsync()
+            controllerFuture = future
+            future.addListener({
+                val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
+                controller = mc
+                setupPlayerListener(mc)
+                pendingQueue?.let { (tracks, startIndex) ->
+                    pendingQueue = null
+                    playQueue(tracks, startIndex)
+                } ?: syncFromPlayer(mc)
+                startHighFrequencyPositionLoop()
+            }, MoreExecutors.directExecutor())
+        }
     }
 
     fun updateTrackCatalog(tracks: List<Track>) {
@@ -80,15 +86,17 @@ class PlaybackController(
         val savedTracks = dao.getSavedQueueTracks().map { it.toTrack() }
         if (savedTracks.isEmpty()) return
 
-        val items = savedTracks.map { it.toMediaItem() }
-        mc.setMediaItems(items)
-        mc.prepare()
-        _state.value = _state.value.copy(
-            queue = savedTracks,
-            currentTrack = savedTracks.firstOrNull(),
-            currentIndex = 0,
-            durationMs = savedTracks.firstOrNull()?.durationMs ?: 0L
-        )
+        runCatching {
+            val items = savedTracks.map { it.toMediaItem() }
+            mc.setMediaItems(items)
+            mc.prepare()
+            _state.value = _state.value.copy(
+                queue = savedTracks,
+                currentTrack = savedTracks.firstOrNull(),
+                currentIndex = 0,
+                durationMs = savedTracks.firstOrNull()?.durationMs ?: 0L
+            )
+        }
     }
 
     private fun setupPlayerListener(mc: MediaController) {
@@ -123,59 +131,75 @@ class PlaybackController(
             while (isActive) {
                 val mc = controller
                 if (mc != null) {
-                    val pos = mc.currentPosition.coerceAtLeast(0L)
-                    val dur = mc.duration.takeIf { it > 0L } ?: _state.value.currentTrack?.durationMs ?: 0L
-                    if (pos != _state.value.positionMs || dur != _state.value.durationMs) {
-                        _state.value = _state.value.copy(
-                            positionMs = pos,
-                            durationMs = dur,
-                            isPlaying = mc.isPlaying
-                        )
-                    }
-                    saveCounter++
-                    if (saveCounter >= 120 && mc.isPlaying) {
-                        saveCounter = 0
-                        persistCurrentTrackState()
+                    runCatching {
+                        val pos = mc.currentPosition.coerceAtLeast(0L)
+                        val dur = mc.duration.takeIf { it > 0L } ?: _state.value.currentTrack?.durationMs ?: 0L
+                        if (pos != _state.value.positionMs || dur != _state.value.durationMs || mc.isPlaying != _state.value.isPlaying) {
+                            _state.value = _state.value.copy(
+                                positionMs = pos,
+                                durationMs = dur,
+                                isPlaying = mc.isPlaying
+                            )
+                        }
+                        saveCounter++
+                        if (saveCounter >= 120 && mc.isPlaying) {
+                            saveCounter = 0
+                            persistCurrentTrackState()
+                        }
                     }
                 }
-                // ~16ms (60Hz) tick for fluid Apple Music word-level lyrics sweep
                 delay(16L)
             }
         }
     }
 
     private fun syncFromPlayer(mc: MediaController) {
-        val index = mc.currentMediaItemIndex
-        val queue = _state.value.queue.ifEmpty {
-            (0 until mc.mediaItemCount).mapNotNull { i ->
-                val id = mc.getMediaItemAt(i).mediaId.toLongOrNull()
-                id?.let { trackLookup[it] }
+        runCatching {
+            val index = mc.currentMediaItemIndex
+            val queue = _state.value.queue.ifEmpty {
+                (0 until mc.mediaItemCount).mapNotNull { i ->
+                    val id = mc.getMediaItemAt(i).mediaId.toLongOrNull()
+                    id?.let { trackLookup[it] }
+                }
             }
-        }
-        val current = mc.currentMediaItem?.mediaId?.toLongOrNull()?.let { id ->
-            trackLookup[id] ?: queue.getOrNull(index)
-        } ?: queue.getOrNull(index)
+            val current = mc.currentMediaItem?.mediaId?.toLongOrNull()?.let { id ->
+                trackLookup[id] ?: queue.getOrNull(index)
+            } ?: queue.getOrNull(index)
 
-        _state.value = _state.value.copy(
-            currentTrack = current,
-            queue = queue,
-            currentIndex = index,
-            isPlaying = mc.isPlaying,
-            positionMs = mc.currentPosition.coerceAtLeast(0L),
-            durationMs = mc.duration.takeIf { it > 0L } ?: current?.durationMs ?: 0L,
-            shuffleEnabled = mc.shuffleModeEnabled,
-            repeatMode = mc.repeatMode
-        )
+            _state.value = _state.value.copy(
+                currentTrack = current,
+                queue = queue,
+                currentIndex = index,
+                isPlaying = mc.isPlaying,
+                positionMs = mc.currentPosition.coerceAtLeast(0L),
+                durationMs = mc.duration.takeIf { it > 0L } ?: current?.durationMs ?: 0L,
+                shuffleEnabled = mc.shuffleModeEnabled,
+                repeatMode = mc.repeatMode
+            )
+        }
     }
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
-        val mc = controller ?: return
         if (tracks.isEmpty()) return
         val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
-        val items = tracks.map { it.toMediaItem() }
-        mc.setMediaItems(items, safeIndex, 0L)
-        mc.prepare()
-        mc.play()
+        val mc = controller
+        if (mc == null) {
+            pendingQueue = tracks to safeIndex
+            _state.value = _state.value.copy(
+                queue = tracks,
+                currentTrack = tracks[safeIndex],
+                currentIndex = safeIndex,
+                durationMs = tracks[safeIndex].durationMs
+            )
+            connect()
+            return
+        }
+        runCatching {
+            val items = tracks.map { it.toMediaItem() }
+            mc.setMediaItems(items, safeIndex, 0L)
+            mc.prepare()
+            mc.play()
+        }
         _state.value = _state.value.copy(
             queue = tracks,
             currentTrack = tracks[safeIndex],
@@ -185,80 +209,92 @@ class PlaybackController(
             durationMs = tracks[safeIndex].durationMs
         )
         scope.launch {
-            dao.replaceQueue(tracks.map { it.id })
-            settingsRepository.saveLastPlayback(tracks[safeIndex].id, 0L)
+            runCatching {
+                dao.replaceQueue(tracks.map { it.id })
+                settingsRepository.saveLastPlayback(tracks[safeIndex].id, 0L)
+            }
         }
     }
 
     fun togglePlayPause() {
         val mc = controller ?: return
-        if (mc.isPlaying) {
-            mc.pause()
-        } else {
-            if (mc.playbackState == Player.STATE_IDLE && mc.mediaItemCount > 0) {
-                mc.prepare()
+        runCatching {
+            if (mc.isPlaying) {
+                mc.pause()
+            } else {
+                if (mc.playbackState == Player.STATE_IDLE && mc.mediaItemCount > 0) {
+                    mc.prepare()
+                }
+                mc.play()
             }
-            mc.play()
         }
     }
 
     fun seekTo(positionMs: Long) {
         val mc = controller ?: return
         val clamped = positionMs.coerceAtLeast(0L)
-        mc.seekTo(clamped)
+        runCatching { mc.seekTo(clamped) }
         _state.value = _state.value.copy(positionMs = clamped)
     }
 
     fun skipNext() {
         val mc = controller ?: return
-        if (mc.hasNextMediaItem()) {
-            mc.seekToNextMediaItem()
-        } else if (mc.mediaItemCount > 0) {
-            mc.seekTo(0, 0L)
+        runCatching {
+            if (mc.hasNextMediaItem()) {
+                mc.seekToNextMediaItem()
+            } else if (mc.mediaItemCount > 0) {
+                mc.seekTo(0, 0L)
+            }
         }
     }
 
     fun skipPrevious() {
         val mc = controller ?: return
-        if (mc.currentPosition > 3500L) {
-            mc.seekTo(0L)
-        } else if (mc.hasPreviousMediaItem()) {
-            mc.seekToPreviousMediaItem()
-        } else if (mc.mediaItemCount > 0) {
-            mc.seekTo(0L)
+        runCatching {
+            if (mc.currentPosition > 3500L) {
+                mc.seekTo(0L)
+            } else if (mc.hasPreviousMediaItem()) {
+                mc.seekToPreviousMediaItem()
+            } else if (mc.mediaItemCount > 0) {
+                mc.seekTo(0L)
+            }
         }
     }
 
     fun playQueueIndex(index: Int) {
         val mc = controller ?: return
-        if (index in 0 until mc.mediaItemCount) {
-            mc.seekTo(index, 0L)
-            mc.play()
+        runCatching {
+            if (index in 0 until mc.mediaItemCount) {
+                mc.seekTo(index, 0L)
+                mc.play()
+            }
         }
     }
 
     fun toggleShuffle() {
         val mc = controller ?: return
-        mc.shuffleModeEnabled = !mc.shuffleModeEnabled
+        runCatching { mc.shuffleModeEnabled = !mc.shuffleModeEnabled }
     }
 
     fun cycleRepeatMode() {
         val mc = controller ?: return
-        mc.repeatMode = when (mc.repeatMode) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
+        runCatching {
+            mc.repeatMode = when (mc.repeatMode) {
+                Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                else -> Player.REPEAT_MODE_OFF
+            }
         }
     }
 
     fun setPlaybackSpeed(speed: Float) {
-        controller?.setPlaybackSpeed(speed.coerceIn(0.5f, 2.0f))
+        runCatching { controller?.setPlaybackSpeed(speed.coerceIn(0.5f, 2.0f)) }
     }
 
     fun startSleepTimer(minutes: Int) {
         sleepTimerJob?.cancel()
         if (minutes <= 0) {
-            controller?.volume = 1f
+            runCatching { controller?.volume = 1f }
             _state.value = _state.value.copy(sleepTimerRemainingMs = 0L)
             return
         }
@@ -270,14 +306,15 @@ class PlaybackController(
                 delay(500L)
                 remaining = (remaining - 500L).coerceAtLeast(0L)
                 _state.value = _state.value.copy(sleepTimerRemainingMs = remaining)
-                // Gradual fade-out over the last 10 seconds
                 if (remaining in 1L..10_000L) {
-                    controller?.volume = (remaining / 10_000f).coerceIn(0.02f, 1f)
+                    runCatching { controller?.volume = (remaining / 10_000f).coerceIn(0.02f, 1f) }
                 }
             }
             if (remaining <= 0L) {
-                controller?.pause()
-                controller?.volume = 1f
+                runCatching {
+                    controller?.pause()
+                    controller?.volume = 1f
+                }
                 _state.value = _state.value.copy(sleepTimerRemainingMs = 0L)
             }
         }
@@ -287,14 +324,14 @@ class PlaybackController(
         val track = _state.value.currentTrack ?: return
         val pos = _state.value.positionMs
         scope.launch {
-            settingsRepository.saveLastPlayback(track.id, pos)
+            runCatching { settingsRepository.saveLastPlayback(track.id, pos) }
         }
     }
 
     fun release() {
         positionTickerJob?.cancel()
         sleepTimerJob?.cancel()
-        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture?.let { runCatching { MediaController.releaseFuture(it) } }
         controller = null
     }
 
